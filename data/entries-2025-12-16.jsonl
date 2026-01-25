@@ -1,0 +1,5 @@
+{"number": 42, "confidence": 0.95, "timestamp": "2025-12-16T13:00:00Z", "received_at": "2025-12-16T12:16:46+00:00"}
+{"number": 42, "confidence": 0.95, "timestamp": "2025-12-16T13:00:00Z", "received_at": "2025-12-16T12:18:23+00:00"}
+{"number": 42, "confidence": 0.95, "timestamp": "2025-12-16T13:00:00Z", "received_at": "2025-12-16T12:20:10+00:00"}
+{"number": 52, "confidence": 0.95, "timestamp": "2025-12-16T13:19:00Z", "received_at": "2025-12-16T12:20:45+00:00"}
+{"number": 320, "confidence": 0.8, "timestamp": "2025-12-16T13:21:00Z", "received_at": "2025-12-16T12:26:28+00:00"}

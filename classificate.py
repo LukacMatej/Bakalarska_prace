@@ -21,6 +21,8 @@ gi.require_version('Gst', '1.0')
 from gi.repository import Gst, GLib
 
 import numpy as np
+import cv2
+from datetime import datetime
 
 # Try to import Hailo libs
 try:
@@ -42,7 +44,7 @@ def LIBCAMERA_SOURCE_PIPELINE(width=1280, height=720, framerate=30):
 class DetectionClassificationPipeline:
     def __init__(self, detect_hef, classify_hef, width=1280, height=720, framerate=30, 
                  display=True, detect_threshold=0.5, classify_threshold=0.5, 
-                 server_url=None, no_detection_timeout=2.0):
+                 server_url=None, no_detection_timeout=2.0, save_screenshots=True, screenshot_dir='screenshots'):
         Gst.init(None)
         self.detect_hef = os.path.abspath(os.path.expanduser(detect_hef))
         self.classify_hef = os.path.abspath(os.path.expanduser(classify_hef))
@@ -67,6 +69,17 @@ class DetectionClassificationPipeline:
         self.last_detection_time = None
         self.number_sent = False
         self.number_history = defaultdict(lambda: {'count': 0, 'total_conf': 0.0, 'last_seen': 0})
+        
+        # Screenshot configuration
+        self.save_screenshots = save_screenshots
+        self.screenshot_dir = screenshot_dir
+        self.last_screenshot_time = 0
+        self.screenshot_interval = 0.5  # Save screenshot at most every 0.5 seconds
+        
+        # Create screenshot directory if needed
+        if self.save_screenshots:
+            os.makedirs(self.screenshot_dir, exist_ok=True)
+            print(f"Screenshots will be saved to: {os.path.abspath(self.screenshot_dir)}")
 
     def build_pipeline_string(self):
         """Build GStreamer pipeline with detection -> classification cascade"""
@@ -242,6 +255,30 @@ class DetectionClassificationPipeline:
         except Exception as e:
             print(f"❌ Error sending to server: {e}")
 
+    def save_screenshot(self, frame_data, number_str, confidence, bbox=None):
+        """Save screenshot of detected number"""
+        if not self.save_screenshots:
+            return
+        
+        current_time = time.time()
+        # Throttle screenshot saving
+        if current_time - self.last_screenshot_time < self.screenshot_interval:
+            return
+        
+        try:
+            # Generate filename with timestamp and detected number
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # milliseconds
+            filename = f"detection_{timestamp}_num{number_str}_conf{confidence:.2f}.jpg"
+            filepath = os.path.join(self.screenshot_dir, filename)
+            
+            # Save the frame
+            cv2.imwrite(filepath, frame_data)
+            self.last_screenshot_time = current_time
+            print(f"  📸 Screenshot saved: {filename}")
+            
+        except Exception as e:
+            print(f"  ⚠️  Failed to save screenshot: {e}")
+    
     def check_and_send_number(self):
         """Check if we should send the number to server (called periodically)"""
         current_time = time.time()
@@ -390,6 +427,31 @@ class DetectionClassificationPipeline:
                         print(f"[{timestamp}] Detected NUMBER: '{number_str}' (confidence: {mean_conf:.3f}) at {bbox}")
                         self.detection_count += 1
                         
+                        # Extract frame data for screenshot
+                        if self.save_screenshots:
+                            try:
+                                # Get frame data from buffer
+                                caps = pad.get_current_caps()
+                                if caps and buf:
+                                    # Map buffer to read pixel data
+                                    success, map_info = buf.map(Gst.MapFlags.READ)
+                                    if success:
+                                        # Convert buffer to numpy array
+                                        frame_array = np.ndarray(
+                                            shape=(height, width, 3),
+                                            dtype=np.uint8,
+                                            buffer=map_info.data
+                                        )
+                                        # Convert RGB to BGR for OpenCV
+                                        frame_bgr = cv2.cvtColor(frame_array, cv2.COLOR_RGB2BGR)
+                                        
+                                        # Save screenshot with detection info
+                                        self.save_screenshot(frame_bgr, number_str, mean_conf, bbox)
+                                        
+                                        buf.unmap(map_info)
+                            except Exception as e:
+                                print(f"  ⚠️  Error capturing frame: {e}")
+                        
                         # Track this number for sending to server
                         if number_str != self.current_number:
                             # New number detected
@@ -473,8 +535,13 @@ def main():
     parser.add_argument('--no-display', action='store_true', help='Disable video display')
     
     # Server configuration
-    parser.add_argument('--server-url', help='PHP server URL to send detected numbers (e.g., http://example.com/api.php)')
+    parser.add_argument('--server-url', help='Python server url to send detected numbers to (e.g., http://your-server.com/receive)')
     parser.add_argument('--timeout', type=float, default=2.0, help='Time without detection before sending number (seconds, default: 2.0)')
+    
+    # Screenshot configuration
+    parser.add_argument('--save-screenshots', action='store_true', default=True, help='Save screenshots when detections occur (default: True)')
+    parser.add_argument('--no-screenshots', action='store_true', help='Disable screenshot saving')
+    parser.add_argument('--screenshot-dir', default='screenshots', help='Directory to save screenshots (default: screenshots)')
     
     args = parser.parse_args()
 
@@ -507,6 +574,10 @@ def main():
     if args.server_url:
         print(f"Server URL: {args.server_url}")
         print(f"No-detection timeout: {args.timeout}s")
+    save_screenshots = args.save_screenshots and not args.no_screenshots
+    print(f"Screenshots: {'Enabled' if save_screenshots else 'Disabled'}")
+    if save_screenshots:
+        print(f"Screenshot directory: {args.screenshot_dir}")
     print("=" * 60)
     print()
 
@@ -521,7 +592,9 @@ def main():
         detect_threshold=args.detect_threshold,
         classify_threshold=args.classify_threshold,
         server_url=args.server_url,
-        no_detection_timeout=args.timeout
+        no_detection_timeout=args.timeout,
+        save_screenshots=save_screenshots,
+        screenshot_dir=args.screenshot_dir
     )
 
     pipeline.run()
